@@ -2,13 +2,13 @@ import React, { useEffect, useRef, useState } from 'react'
 
 export const guideSteps = [
   {
-    title: 'CLOVA Note에서 전사하기',
-    text: '면접 참여자의 동의를 받고 CLOVA Note에서 녹음과 전사를 준비하세요. 화자와 불명확한 발언은 직접 확인합니다.',
+    title: 'CLOVA Note 전사 · 초안 정리',
+    text: '면접 참여자의 동의를 받고 CLOVA Note에서 전사를 준비하거나 모의연습 타이머로 메모를 남긴 뒤, 초안 작업실에서 화자와 질문을 정리하세요.',
     target: 'start',
   },
   {
     title: 'ChatGPT로 분석하기',
-    text: '별도의 ChatGPT 대화에서 전사와 허용된 자료를 분석하고 JSON 1.1을 만듭니다. 확인하지 않은 교재·페이지는 미검증으로 둡니다.',
+    text: '초안 작업실의 분석 요청문 복사를 활용해 별도 ChatGPT 대화에서 JSON 1.1을 만듭니다. 확인하지 않은 교재·페이지는 미검증으로 둡니다.',
     target: 'start',
   },
   {

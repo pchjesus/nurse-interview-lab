@@ -25,7 +25,7 @@ import { effectiveTranscript } from './feedback'
 import Guide, { guideSteps } from './Guide'
 import DraftWorkspace from './DraftWorkspace'
 import GrowthSummary from './GrowthSummary'
-import PracticeTimer from './PracticeTimer'
+import PracticeTimer, { type PracticeExportPayload } from './PracticeTimer'
 
 const key = 'nurse-interview-lab-persistent'
 const uid = () => crypto.randomUUID()
@@ -84,7 +84,7 @@ function App() {
   const [forcedDetailTab, setForcedDetailTab] = useState<DetailTab | null>(null)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [dirtyBackup, setDirtyBackup] = useState(false)
-  const [pendingDraftText, setPendingDraftText] = useState('')
+  const [pendingDraftPayload, setPendingDraftPayload] = useState<PracticeExportPayload | null>(null)
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== 'undefined' ? window.matchMedia('(max-width: 860px)').matches : false,
   )
@@ -386,15 +386,23 @@ function App() {
   function inspect(text: string) {
     try {
       const r = reportSchema.parse(parseJSON(text))
-      if (data.reports.some(e => e.report.reportId === r.reportId))
-        throw Error('이미 가져온 reportId입니다.')
+      const existing = data.reports.find(e => e.report.reportId === r.reportId)
       setPreview(r)
       setLinks(
         Object.fromEntries(
-          r.participants.map(p => [p.participantId, p.role === '면접관' ? 'none' : 'new']),
+          r.participants.map(p => {
+            if (existing?.links[p.participantId]) return [p.participantId, existing.links[p.participantId]]
+            if (p.role === '면접관') return [p.participantId, 'none']
+            const matches = data.people.filter(person => person.name.trim() === p.name.trim())
+            return [p.participantId, matches.length === 1 ? matches[0].personId : 'new']
+          }),
         ),
       )
-      setMessage('')
+      setMessage(
+        existing
+          ? '이미 가져온 reportId입니다. 아래 미리보기에서 기존 기록을 업데이트(전사 수정·제목 유지)할 수 있습니다.'
+          : '',
+      )
     } catch (e) {
       setPreview(null)
       setMessage('보고서 검증 실패: ' + errorText(e))
@@ -409,8 +417,9 @@ function App() {
         const incoming = backupSchema.parse(parseJSON(text))
         const merged = mergeBackup(data, incoming)
         update(merged.data)
+        const skipped = merged.skippedPeople + merged.skippedReports
         setMessage(
-          `백업을 병합했습니다. (새 사람 ${merged.addedPeople}명, 새 면접 기록 ${merged.addedReports}건 추가)`,
+          `백업을 병합했습니다. (새 사람 ${merged.addedPeople}명, 새 면접 기록 ${merged.addedReports}건 추가${skipped > 0 ? ` · 중복 ${skipped}건 건너뜀` : ''})`,
         )
       } else if (backup) {
         const restored = backupSchema.parse(parseJSON(text))
@@ -432,10 +441,7 @@ function App() {
 
   function importReport() {
     if (!preview) return
-    if (data.reports.some(e => e.report.reportId === preview.reportId)) {
-      setMessage('이미 가져온 reportId입니다.')
-      return
-    }
+    const existing = data.reports.find(e => e.report.reportId === preview.reportId)
     const people = [...data.people]
     const mapped: Record<string, string> = {}
     for (const p of preview.participants) {
@@ -445,6 +451,30 @@ function App() {
         people.push({ personId: id, name: p.name, alias: '' })
       }
       if (id && id !== 'none') mapped[p.participantId] = id
+    }
+    if (existing) {
+      update({
+        ...data,
+        people,
+        reports: data.reports.map(e =>
+          e.report.reportId === preview.reportId
+            ? {
+                ...e,
+                report: preview,
+                links: mapped,
+                modifiedAt: new Date().toISOString(),
+              }
+            : e,
+        ),
+      })
+      setPreview(null)
+      setDraft('')
+      setImportOpen(false)
+      setReportId(preview.reportId)
+      setForcedDetailTab('feedback')
+      setMessage('기존 면접 기록을 업데이트했습니다. (기존 제목과 전사 수정 내역은 유지됩니다.)')
+      setTab('면접 기록')
+      return
     }
     update({
       ...data,
@@ -598,7 +628,7 @@ function App() {
 
   if (!ready) return <main>저장 데이터를 확인하는 중입니다…</main>
 
-  function importDraftReport(report: Report) {
+  function importDraftReport(report: Report, speakerLinks: Record<string, string>) {
     if (data.reports.some(e => e.report.reportId === report.reportId)) {
       setMessage('이미 같은 reportId의 면접 기록이 있습니다.')
       return
@@ -606,10 +636,20 @@ function App() {
     const nextPeople = [...data.people]
     const mapped: Record<string, string> = {}
     for (const p of report.participants) {
-      if (p.role !== '면접관') {
+      let target = speakerLinks[p.participantId]
+      if (!target) {
+        if (p.role === '면접관') target = 'none'
+        else {
+          const matches = nextPeople.filter(person => person.name.trim() === p.name.trim())
+          target = matches.length === 1 ? matches[0].personId : 'new'
+        }
+      }
+      if (target === 'new') {
         const pid = uid()
         nextPeople.push({ personId: pid, name: p.name, alias: '' })
         mapped[p.participantId] = pid
+      } else if (target !== 'none' && nextPeople.some(person => person.personId === target)) {
+        mapped[p.participantId] = target
       }
     }
     update({
@@ -757,8 +797,8 @@ function App() {
           {tab === '모의연습' && (
             <PracticeTimer
               notify={setMessage}
-              onSendToDraft={text => {
-                setPendingDraftText(text)
+              onSendToDraft={payload => {
+                setPendingDraftPayload(payload)
                 setTab('초안 작업실')
                 setMessage('연습 메모를 초안 작업실로 옮겼습니다. 화자와 질문을 확인해 주세요.')
               }}
@@ -767,10 +807,11 @@ function App() {
 
           {tab === '초안 작업실' && (
             <DraftWorkspace
+              people={data.people}
               onImportDraft={importDraftReport}
               notify={setMessage}
-              initialText={pendingDraftText}
-              onConsumeInitialText={() => setPendingDraftText('')}
+              initialPayload={pendingDraftPayload}
+              onConsumeInitialPayload={() => setPendingDraftPayload(null)}
             />
           )}
 
@@ -1504,7 +1545,9 @@ function App() {
                           ))}
                         </div>
                         <button className="primary" onClick={importReport}>
-                          가져오기 완료
+                          {data.reports.some(e => e.report.reportId === preview.reportId)
+                            ? '기존 기록 업데이트 (전사 수정·제목 유지)'
+                            : '가져오기 완료'}
                         </button>
                       </div>
                     )}

@@ -279,6 +279,15 @@ export default function ReportDetails({
                 <button className="primary small" onClick={() => saveEdit(t.index)}>
                   수정 저장
                 </button>
+                {editDraft.text !== t.originalText && (
+                  <button
+                    className="small"
+                    type="button"
+                    onClick={() => setEditDraft({ ...editDraft, text: t.originalText })}
+                  >
+                    원문 복원
+                  </button>
+                )}
                 <button className="small" onClick={() => setEditingIndex(null)}>
                   취소
                 </button>

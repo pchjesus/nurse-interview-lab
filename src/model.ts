@@ -28,9 +28,9 @@ export function reportWarnings(r:Report):string[] {
  r.evaluations.forEach((e,i)=>{if(typeof e.questionId==='string'&&e.questionId&&!questions.has(e.questionId))warnings.push(`evaluations[${i}].questionId: 질문 ${e.questionId}를 찾을 수 없습니다.`);walk(e,`evaluations[${i}]`)})
  return warnings
 }
-export function mergeBackup(current:Data, incoming:Data):{data:Data, addedPeople:number, addedReports:number} {
+export function mergeBackup(current:Data, incoming:Data):{data:Data, addedPeople:number, addedReports:number, skippedPeople:number, skippedReports:number} {
  const existingPeople=new Set(current.people.map(p=>p.personId)), existingReports=new Set(current.reports.map(r=>r.report.reportId))
  const newPeople=incoming.people.filter(p=>!existingPeople.has(p.personId))
  const newReports=incoming.reports.map(migrateEdits).filter(r=>!existingReports.has(r.report.reportId))
- return {data:{...current, people:[...current.people,...newPeople], reports:[...current.reports,...newReports]}, addedPeople:newPeople.length, addedReports:newReports.length}
+ return {data:{...current, people:[...current.people,...newPeople], reports:[...current.reports,...newReports]}, addedPeople:newPeople.length, addedReports:newReports.length, skippedPeople:incoming.people.length-newPeople.length, skippedReports:incoming.reports.length-newReports.length}
 }

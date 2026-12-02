@@ -38,18 +38,46 @@ function formatSec(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
 }
 
+export type PracticeExportPayload = {
+  text: string
+  questionTypes: ('직무' | '인성')[]
+}
+
 type Props = {
-  onSendToDraft: (text: string) => void
+  onSendToDraft: (payload: PracticeExportPayload) => void
   notify: (text: string) => void
 }
 
+const timerDraftKey = 'nurse-interview-lab-practice-timer-draft'
+
+function loadTimerDraft(): { questions: PracticeQuestion[]; activeIdx: number; limitSec: number } | null {
+  try {
+    const raw = sessionStorage.getItem(timerDraftKey)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (Array.isArray(parsed?.questions) && parsed.questions.length > 0) return parsed
+  } catch {
+    // ignore storage errors
+  }
+  return null
+}
+
 export default function PracticeTimer({ onSendToDraft, notify }: Props) {
-  const [questions, setQuestions] = useState<PracticeQuestion[]>(presetQuestions)
-  const [activeIdx, setActiveIdx] = useState(0)
-  const [limitSec, setLimitSec] = useState<number>(90)
+  const initial = loadTimerDraft()
+  const [questions, setQuestions] = useState<PracticeQuestion[]>(initial?.questions || presetQuestions)
+  const [activeIdx, setActiveIdx] = useState(initial?.activeIdx || 0)
+  const [limitSec, setLimitSec] = useState<number>(initial?.limitSec ?? 90)
   const [running, setRunning] = useState(false)
   const [newText, setNewText] = useState('')
   const [newType, setNewType] = useState<'직무' | '인성'>('직무')
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(timerDraftKey, JSON.stringify({ questions, activeIdx, limitSec }))
+    } catch {
+      // ignore storage errors
+    }
+  }, [questions, activeIdx, limitSec])
 
   const active = questions[activeIdx] || questions[0]
 
@@ -88,19 +116,21 @@ export default function PracticeTimer({ onSendToDraft, notify }: Props) {
   }
 
   function exportToDraft() {
-    const blocks = questions
-      .filter(q => q.memo.trim() || q.elapsedSec > 0)
-      .map((q, idx) => {
-        const t = formatSec(idx * 60)
-        const ansT = formatSec(idx * 60 + 10)
-        return `면접관  ${t}\n${q.text}\n\n응시자  ${ansT}\n${q.memo.trim() || '(메모 없음 · 타이머 기록 ' + formatSec(q.elapsedSec) + ')'}`
-      })
-    if (blocks.length === 0) {
+    const selected = questions.filter(q => q.memo.trim() || q.elapsedSec > 0)
+    if (selected.length === 0) {
       notify('초안으로 보낼 연습 메모나 타이머 기록이 없습니다.')
       return
     }
+    const blocks = selected.map(q => {
+      const answerBody =
+        q.memo.trim() || `(메모 없음 · 연습 타이머 ${formatSec(q.elapsedSec)})`
+      return `면접관: ${q.text}\n응시자: ${answerBody}`
+    })
     setRunning(false)
-    onSendToDraft(blocks.join('\n\n'))
+    onSendToDraft({
+      text: blocks.join('\n\n'),
+      questionTypes: selected.map(q => q.type),
+    })
   }
 
   const pct =

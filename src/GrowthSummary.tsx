@@ -23,12 +23,27 @@ function collectSummaryTexts(value: unknown): string[] {
 
 export default function GrowthSummary({ personName, reports, personId, onOpenReport, notify }: Props) {
   const [pdfBusy, setPdfBusy] = useState(false)
+  const candidateIdsFor = (entry: Entry) =>
+    Object.entries(entry.links)
+      .filter(
+        ([k, v]) =>
+          v === personId &&
+          entry.report.participants.find(p => p.participantId === k)?.role !== '면접관',
+      )
+      .map(([k]) => k)
+
   const sortedReports = useMemo(
     () =>
-      [...reports].sort((a, b) =>
-        b.report.session.date.localeCompare(a.report.session.date),
-      ),
-    [reports],
+      [...reports]
+        .filter(entry =>
+          Object.entries(entry.links).some(
+            ([k, v]) =>
+              v === personId &&
+              entry.report.participants.find(p => p.participantId === k)?.role !== '면접관',
+          ),
+        )
+        .sort((a, b) => b.report.session.date.localeCompare(a.report.session.date)),
+    [reports, personId],
   )
 
   const [leftId, setLeftId] = useState(sortedReports[1]?.report.reportId || '')
@@ -50,9 +65,7 @@ export default function GrowthSummary({ personName, reports, personId, onOpenRep
       else if (t === '인성') personality++
       else mixed++
 
-      const ids = Object.entries(entry.links)
-        .filter(([, v]) => v === personId)
-        .map(([k]) => k)
+      const ids = candidateIdsFor(entry)
       const transcript = effectiveTranscript(entry)
       totalAnswers += transcript.filter(u => ids.includes(u.participantId)).length
 
@@ -92,9 +105,7 @@ export default function GrowthSummary({ personName, reports, personId, onOpenRep
 
   const renderCompareColumn = (entry: Entry | undefined, label: string) => {
     if (!entry) return null
-    const ids = Object.entries(entry.links)
-      .filter(([, v]) => v === personId)
-      .map(([k]) => k)
+    const ids = candidateIdsFor(entry)
     const items = ids.flatMap(pid => participantFeedback(entry, pid))
     return (
       <div className="card" style={{ margin: 0 }}>
@@ -124,6 +135,11 @@ export default function GrowthSummary({ personName, reports, personId, onOpenRep
             ))}
           </div>
         ))}
+        {items.length > 4 && (
+          <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: 8, marginBottom: 0 }}>
+            외 {items.length - 4}개 문항 더 있음 (전체 보기에서 확인)
+          </p>
+        )}
       </div>
     )
   }

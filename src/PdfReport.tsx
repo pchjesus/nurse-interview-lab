@@ -22,7 +22,8 @@ export function GrowthPDFDocument({personName,personId,entries}:{personName:stri
         <Text style={styles.title}>{personName} · 모의면접 누적 성장 리포트</Text>
         <Text style={styles.muted}>총 {sorted.length}회 참여 · 모의면접 자체 기록이며 공식 채점이나 채용 예측이 아닙니다.</Text>
         {sorted.map((entry, idx)=>{
-          const pids=Object.entries(entry.links).filter(([,v])=>v===personId).map(([k])=>k)
+          const pids=Object.entries(entry.links).filter(([k,v])=>v===personId && entry.report.participants.find(p=>p.participantId===k)?.role!=='면접관').map(([k])=>k)
+          if(pids.length===0) return null
           return (
             <View key={entry.report.reportId} style={{marginTop:12}}>
               <Text style={styles.heading} minPresenceAhead={50}>{idx+1}. {title(entry)} ({entry.report.session.date})</Text>

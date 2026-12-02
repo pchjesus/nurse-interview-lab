@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { download, reportSchema, type Report } from './model'
+import { download, reportSchema, type Data, type Report } from './model'
 import {
   buildChatGptPrompt,
   draftToReport11,
@@ -10,49 +10,119 @@ import {
   type DraftSpeaker,
   type DraftUtterance,
 } from './clova'
+import type { PracticeExportPayload } from './PracticeTimer'
 
 type Props = {
-  onImportDraft: (report: Report) => void
+  people: Data['people']
+  onImportDraft: (report: Report, speakerLinks: Record<string, string>) => void
   notify: (text: string) => void
-  initialText?: string
-  onConsumeInitialText?: () => void
+  initialPayload?: PracticeExportPayload | null
+  onConsumeInitialPayload?: () => void
+}
+
+function defaultLinksFor(speakers: DraftSpeaker[], people: Data['people']): Record<string, string> {
+  const result: Record<string, string> = {}
+  for (const s of speakers) {
+    if (s.role === '면접관') {
+      result[s.participantId] = 'none'
+      continue
+    }
+    const matches = people.filter(p => p.name.trim() === s.name.trim())
+    result[s.participantId] = matches.length === 1 ? matches[0].personId : 'new'
+  }
+  return result
+}
+
+const draftStorageKey = 'nurse-interview-lab-clova-draft'
+
+function loadClovaDraft(): {
+  rawText: string
+  parsedOnce: boolean
+  reportId: string
+  session: DraftSession
+  speakers: DraftSpeaker[]
+  speakerLinks: Record<string, string>
+  questions: DraftQuestion[]
+  utterances: DraftUtterance[]
+} | null {
+  try {
+    const raw = sessionStorage.getItem(draftStorageKey)
+    if (!raw) return null
+    return JSON.parse(raw)
+  } catch {
+    return null
+  }
 }
 
 export default function DraftWorkspace({
+  people,
   onImportDraft,
   notify,
-  initialText,
-  onConsumeInitialText,
+  initialPayload,
+  onConsumeInitialPayload,
 }: Props) {
-  const [rawText, setRawText] = useState('')
-  const [parsedOnce, setParsedOnce] = useState(false)
-  const [reportId, setReportId] = useState(() => `clova-${new Date().toISOString().slice(0, 10)}-${Math.random().toString(36).slice(2, 6)}`)
-  const [session, setSession] = useState<DraftSession>({
-    date: new Date().toISOString().slice(0, 10),
-    type: '혼합',
-    hospital: '',
-    title: '',
-  })
-  const [speakers, setSpeakers] = useState<DraftSpeaker[]>([])
-  const [questions, setQuestions] = useState<DraftQuestion[]>([])
-  const [utterances, setUtterances] = useState<DraftUtterance[]>([])
+  const saved = loadClovaDraft()
+  const [rawText, setRawText] = useState(saved?.rawText || '')
+  const [parsedOnce, setParsedOnce] = useState(saved?.parsedOnce || false)
+  const [reportId, setReportId] = useState(
+    () =>
+      saved?.reportId ||
+      `clova-${new Date().toISOString().slice(0, 10)}-${Math.random().toString(36).slice(2, 6)}`,
+  )
+  const [session, setSession] = useState<DraftSession>(
+    saved?.session || {
+      date: new Date().toISOString().slice(0, 10),
+      type: '혼합',
+      hospital: '',
+      title: '',
+    },
+  )
+  const [speakers, setSpeakers] = useState<DraftSpeaker[]>(saved?.speakers || [])
+  const [speakerLinks, setSpeakerLinks] = useState<Record<string, string>>(saved?.speakerLinks || {})
+  const [questions, setQuestions] = useState<DraftQuestion[]>(saved?.questions || [])
+  const [utterances, setUtterances] = useState<DraftUtterance[]>(saved?.utterances || [])
   const [copiedPrompt, setCopiedPrompt] = useState(false)
   const [showPromptPreview, setShowPromptPreview] = useState(false)
 
   useEffect(() => {
-    if (initialText) {
-      setRawText(initialText)
-      const result = parseClovaText(initialText)
+    try {
+      sessionStorage.setItem(
+        draftStorageKey,
+        JSON.stringify({
+          rawText,
+          parsedOnce,
+          reportId,
+          session,
+          speakers,
+          speakerLinks,
+          questions,
+          utterances,
+        }),
+      )
+    } catch {
+      // ignore storage errors
+    }
+  }, [rawText, parsedOnce, reportId, session, speakers, speakerLinks, questions, utterances])
+
+  useEffect(() => {
+    if (initialPayload) {
+      setRawText(initialPayload.text)
+      const result = parseClovaText(initialPayload.text)
       if (result.utterances.length > 0) {
+        const typedQuestions = result.questions.map((q, idx) => ({
+          ...q,
+          type: initialPayload.questionTypes[idx] || q.type,
+        }))
         setSpeakers(result.speakers)
-        setQuestions(result.questions)
+        setSpeakerLinks(defaultLinksFor(result.speakers, people))
+        setQuestions(typedQuestions)
         setUtterances(result.utterances)
         setParsedOnce(true)
         setCopiedPrompt(false)
       }
-      onConsumeInitialText?.()
+      onConsumeInitialPayload?.()
     }
-  }, [initialText, onConsumeInitialText])
+  }, [initialPayload, onConsumeInitialPayload, people])
 
   function handleParse(textToParse = rawText) {
     if (!textToParse.trim()) {
@@ -65,6 +135,7 @@ export default function DraftWorkspace({
       return
     }
     setSpeakers(result.speakers)
+    setSpeakerLinks(defaultLinksFor(result.speakers, people))
     setQuestions(result.questions)
     setUtterances(result.utterances)
     setParsedOnce(true)
@@ -130,7 +201,7 @@ export default function DraftWorkspace({
   function saveToRecords() {
     const report = buildValidatedReport()
     if (!report) return
-    onImportDraft(report)
+    onImportDraft(report, speakerLinks)
     setReportId(`clova-${new Date().toISOString().slice(0, 10)}-${Math.random().toString(36).slice(2, 6)}`)
   }
 
@@ -270,19 +341,39 @@ export default function DraftWorkspace({
                     역할
                     <select
                       value={s.role}
-                      onChange={e =>
+                      onChange={e => {
+                        const nextRole = e.target.value as DraftSpeaker['role']
                         setSpeakers(prev =>
-                          prev.map((item, i) =>
-                            i === idx
-                              ? { ...item, role: e.target.value as DraftSpeaker['role'] }
-                              : item,
-                          ),
+                          prev.map((item, i) => (i === idx ? { ...item, role: nextRole } : item)),
                         )
-                      }
+                        if (nextRole === '면접관') {
+                          setSpeakerLinks(prev => ({ ...prev, [s.participantId]: 'none' }))
+                        }
+                      }}
                     >
                       <option value="면접관">면접관</option>
                       <option value="응시자">응시자</option>
                       <option value="미확인">미확인</option>
+                    </select>
+                  </label>
+                  <label>
+                    사람 연결
+                    <select
+                      value={speakerLinks[s.participantId] || (s.role === '면접관' ? 'none' : 'new')}
+                      onChange={e =>
+                        setSpeakerLinks(prev => ({
+                          ...prev,
+                          [s.participantId]: e.target.value,
+                        }))
+                      }
+                    >
+                      <option value="new">새 사람 등록</option>
+                      <option value="none">연결하지 않음</option>
+                      {people.map(p => (
+                        <option key={p.personId} value={p.personId}>
+                          {p.name} {p.alias && `(${p.alias})`} · {p.personId.slice(0, 8)}
+                        </option>
+                      ))}
                     </select>
                   </label>
                 </div>
